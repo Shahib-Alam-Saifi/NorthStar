@@ -3,8 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   ActiveSimulation,
+  DeploymentEvent,
   IncidentRecord,
   IncidentStatus,
+  RunbookEntry,
   ServiceEdgeData,
   ServiceNodeData,
   StoredInvestigation,
@@ -14,14 +16,18 @@ import { BASE_EDGES, BASE_SERVICES, DEMO_INCIDENTS, DEMO_SCENARIOS } from "../da
 const MAX_STORED_INVESTIGATIONS = 50;
 const MAX_STORED_SIMULATIONS = 25;
 const MAX_STORED_INCIDENTS = 200;
+const MAX_STORED_RUNBOOKS = 50;
+const MAX_STORED_DEPLOYMENTS = 200;
 const MAX_STORAGE_FILE_BYTES = 25 * 1024 * 1024;
 
 // Memory is the safe default. Set STORAGE_MODE=file to retain redacted investigations
 // across restarts on a persistent server filesystem. Never store unredacted input logs.
 const investigationsStore = new Map<string, StoredInvestigation>();
 const simulationsStore = new Map<string, ActiveSimulation>();
-// B3: live incident records (webhook-sourced or manually created)
+// B3: live incident records, user-supplied runbooks, and deployment events
 const incidentsStore = new Map<string, IncidentRecord>();
+const runbooksStore = new Map<string, RunbookEntry>();
+const deploymentsStore = new Map<string, DeploymentEvent>();
 
 const storageMode = process.env.STORAGE_MODE === "file" ? "file-json" : "ephemeral-memory";
 const storageDirectory = path.resolve(process.env.STORAGE_DIR || "./data");
@@ -29,12 +35,14 @@ const storageFile = path.join(storageDirectory, "northstar-store.json");
 let storageWarning: string | null = null;
 let initialized = false;
 
-// schemaVersion 2 adds the incidents array; version 1 files load with incidents: []
+// schemaVersion 2 adds incidents, runbooks, and deployments; version 1 loads them empty
 interface PersistedState {
   schemaVersion: 2;
   investigations: StoredInvestigation[];
   simulations: ActiveSimulation[];
   incidents: IncidentRecord[];
+  runbooks?: RunbookEntry[];
+  deployments?: DeploymentEvent[];
 }
 
 function persistState(): void {
@@ -46,6 +54,8 @@ function persistState(): void {
       investigations: Array.from(investigationsStore.values()),
       simulations: Array.from(simulationsStore.values()),
       incidents: Array.from(incidentsStore.values()),
+      runbooks: Array.from(runbooksStore.values()),
+      deployments: Array.from(deploymentsStore.values()),
     };
     const serialized = JSON.stringify(state);
     if (Buffer.byteLength(serialized, "utf8") > MAX_STORAGE_FILE_BYTES) {
@@ -86,11 +96,23 @@ export function initializeStorage(): void {
     for (const item of raw.simulations.slice(-MAX_STORED_SIMULATIONS)) {
       if (item && typeof item.id === "string") simulationsStore.set(item.id, item as ActiveSimulation);
     }
-    // Load incidents (only present in schema v2; v1 files have no incidents array)
+    // Load incidents, supplied runbooks, and deployments (present in schema v2)
     const rawIncidents = Array.isArray(raw.incidents) ? raw.incidents : [];
     for (const item of rawIncidents.slice(-MAX_STORED_INCIDENTS)) {
       if (item && typeof item.id === "string") {
         incidentsStore.set(item.id, item as IncidentRecord);
+      }
+    }
+    const rawRunbooks = Array.isArray(raw.runbooks) ? raw.runbooks : [];
+    for (const item of rawRunbooks.slice(-MAX_STORED_RUNBOOKS)) {
+      if (item && typeof item.id === "string") {
+        runbooksStore.set(item.id, item as RunbookEntry);
+      }
+    }
+    const rawDeployments = Array.isArray(raw.deployments) ? raw.deployments : [];
+    for (const item of rawDeployments.slice(-MAX_STORED_DEPLOYMENTS)) {
+      if (item && typeof item.id === "string") {
+        deploymentsStore.set(item.id, item as DeploymentEvent);
       }
     }
   } catch (error) {
@@ -105,7 +127,51 @@ export function getStorageStatus() {
     persistenceWarning: storageWarning,
     storedInvestigations: investigationsStore.size,
     storedIncidents: incidentsStore.size,
+    storedRunbooks: runbooksStore.size,
+    storedDeployments: deploymentsStore.size,
   };
+}
+
+// ─── B3: Runbook & Deployment store functions ────────────────────────────────
+
+export function saveSuppliedRunbook(entry: RunbookEntry): RunbookEntry {
+  if (runbooksStore.size >= MAX_STORED_RUNBOOKS) {
+    const oldestKey = runbooksStore.keys().next().value;
+    if (oldestKey) runbooksStore.delete(oldestKey);
+  }
+  runbooksStore.set(entry.id, entry);
+  persistState();
+  return entry;
+}
+
+export function listSuppliedRunbooks(): RunbookEntry[] {
+  return Array.from(runbooksStore.values()).reverse();
+}
+
+export function clearStoredRunbooks(): void {
+  runbooksStore.clear();
+  persistState();
+}
+
+export function saveDeployment(event: DeploymentEvent): DeploymentEvent {
+  if (deploymentsStore.size >= MAX_STORED_DEPLOYMENTS) {
+    const oldestKey = deploymentsStore.keys().next().value;
+    if (oldestKey) deploymentsStore.delete(oldestKey);
+  }
+  deploymentsStore.set(event.id, event);
+  persistState();
+  return event;
+}
+
+export function listStoredDeployments(): DeploymentEvent[] {
+  return Array.from(deploymentsStore.values()).sort(
+    (a, b) => new Date(b.deployedAt).getTime() - new Date(a.deployedAt).getTime()
+  );
+}
+
+export function clearStoredDeployments(): void {
+  deploymentsStore.clear();
+  persistState();
 }
 
 // ─── B3: Incident store functions ────────────────────────────────────────────

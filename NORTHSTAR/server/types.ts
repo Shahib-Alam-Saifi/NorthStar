@@ -289,6 +289,7 @@ export interface IncidentRecord {
   notificationHistory: NotificationRecord[];
   labels?: Record<string, string>;
   annotations?: Record<string, string>;
+  attachedLogs?: string;
 }
 
 // ─── B3: Alert Webhook Payloads ──────────────────────────────────────────────
@@ -328,6 +329,7 @@ export interface NormalizedAlert {
   annotations: Record<string, string>;
   sourcePayload: Record<string, unknown>;
   receivedAt: string;
+  attachedLogs?: string;
 }
 
 // ─── B3 Phase 2: Runbooks, Deployments, Metrics, Multi-Service ───────────────

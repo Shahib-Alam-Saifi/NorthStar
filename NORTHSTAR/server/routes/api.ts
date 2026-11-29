@@ -33,7 +33,12 @@ import {
   registerSuppliedRunbook,
 } from "../services/runbookService.js";
 import { runMultiServiceCorrelation } from "../services/multiServiceCorrelator.js";
-import { buildMarkdownReport, buildReportBundle, buildTxtReport } from "../services/reportService.js";
+import {
+  buildIncidentPostmortemMarkdown,
+  buildMarkdownReport,
+  buildReportBundle,
+  buildTxtReport,
+} from "../services/reportService.js";
 import {
   getIncidentOrScenarioById,
   getIncidentsDirectory,
@@ -441,6 +446,59 @@ export function createApiRouter(): Router {
       return sendSuccess(res, {
         incident,
         linkedInvestigations,
+        matchedRunbooks,
+        correlatedDeployments,
+      });
+    } catch (err) {
+      return sendError(res, err);
+    }
+  });
+
+  // GET /api/incidents/live/:id/postmortem
+  router.get("/incidents/live/:id/postmortem", (req: Request, res: Response) => {
+    try {
+      const incident = getLiveIncidentById(req.params.id);
+      if (!incident) {
+        throw new NotFoundError(`Live incident "${req.params.id}" not found.`);
+      }
+      const linkedInvestigations = incident.linkedInvestigationIds
+        .map((invId) => getInvestigationById(invId))
+        .filter((inv): inv is NonNullable<typeof inv> => inv !== null);
+      const latest = linkedInvestigations[linkedInvestigations.length - 1];
+      const textCorpus = [
+        incident.context || "",
+        latest?.analysis.executiveSummaryDeveloper || "",
+        ...(latest?.analysis.observedSymptoms || []),
+      ].join(" ");
+      const matchedRunbooks = matchRunbooks({
+        title: incident.title,
+        serviceName: incident.serviceName,
+        textCorpus,
+      });
+      const affectedServices = Array.from(
+        new Set([
+          incident.serviceName,
+          ...(latest?.analysis.affectedServices.map((s) => s.name) || []),
+        ])
+      );
+      const correlatedDeployments = correlateDeployments({
+        affectedServices,
+        incidentTimestamp: incident.openedAt,
+      });
+      const markdown = buildIncidentPostmortemMarkdown({
+        incident,
+        linkedInvestigations,
+        correlatedDeployments,
+        matchedRunbooks,
+      });
+      const format = String(req.query.format || "json").toLowerCase();
+      if (format === "md" || format === "markdown") {
+        res.setHeader("Content-Type", "text/markdown; charset=utf-8");
+        return res.send(markdown);
+      }
+      return sendSuccess(res, {
+        incidentId: incident.id,
+        markdown,
         matchedRunbooks,
         correlatedDeployments,
       });

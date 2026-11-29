@@ -40,11 +40,14 @@ import { sendNotification } from "../services/notificationService.js";
 import { createRateLimiter } from "../utils/security.js";
 import { sendError, sendSuccess, ValidationError } from "../utils/errors.js";
 
-const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET?.trim() || "";
 const MAX_WEBHOOK_BODY_BYTES = 64 * 1024; // 64 KB
 
 // Dedicated limiter — more lenient than AI limiter (automated senders)
 const webhookRateLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 60 });
+
+function getWebhookSecret(): string {
+  return process.env.WEBHOOK_SECRET?.trim() || "";
+}
 
 // ─── Authentication ───────────────────────────────────────────────────────────
 
@@ -53,10 +56,14 @@ const webhookRateLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 60
  * Supports two methods:
  *   1. X-Hub-Signature-256: sha256=<hmac> (GitHub/Alertmanager style)
  *   2. X-Webhook-Secret: <raw secret> (simple shared secret)
- * If WEBHOOK_SECRET is not configured, auth is skipped (dev mode).
+ * In production (NODE_ENV=production), WEBHOOK_SECRET is REQUIRED (fail-closed).
+ * In non-production dev mode, auth is skipped when WEBHOOK_SECRET is unset.
  */
 function verifyWebhookAuth(req: Request, rawBody: Buffer): boolean {
-  if (!WEBHOOK_SECRET) return true; // No secret configured — open in dev
+  const secret = getWebhookSecret();
+  if (!secret) {
+    return process.env.NODE_ENV !== "production";
+  }
 
   const hmacHeader = req.headers["x-hub-signature-256"];
   const secretHeader = req.headers["x-webhook-secret"];
@@ -64,7 +71,7 @@ function verifyWebhookAuth(req: Request, rawBody: Buffer): boolean {
   if (typeof hmacHeader === "string" && hmacHeader.startsWith("sha256=")) {
     // HMAC-SHA256 verification
     const expected = crypto
-      .createHmac("sha256", WEBHOOK_SECRET)
+      .createHmac("sha256", secret)
       .update(rawBody)
       .digest("hex");
     const received = hmacHeader.slice(7); // strip "sha256="
@@ -81,7 +88,7 @@ function verifyWebhookAuth(req: Request, rawBody: Buffer): boolean {
   if (typeof secretHeader === "string") {
     // Simple shared secret comparison
     try {
-      const secretBuf = Buffer.from(WEBHOOK_SECRET);
+      const secretBuf = Buffer.from(secret);
       const receivedBuf = Buffer.from(secretHeader);
       if (secretBuf.length !== receivedBuf.length) return false;
       return crypto.timingSafeEqual(secretBuf, receivedBuf);

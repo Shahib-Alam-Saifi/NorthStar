@@ -17,6 +17,10 @@ import {
   linkInvestigationToIncident,
   transitionIncident,
 } from "./incidentService.js";
+import {
+  correlateDeployments,
+  formatDeploymentContextForPrompt,
+} from "./deploymentCorrelator.js";
 import { sendNotification } from "./notificationService.js";
 
 // ─── Configuration ────────────────────────────────────────────────────────────
@@ -102,14 +106,28 @@ async function runPipeline(incident: IncidentRecord): Promise<void> {
     // Transition to investigating
     transitionIncident(incident.id, "investigating");
 
-    const logs = buildSyntheticLogs(incident);
+    const hasRealLogs = Boolean(incident.attachedLogs && incident.attachedLogs.trim().length >= 10);
+    const logs = hasRealLogs ? incident.attachedLogs! : buildSyntheticLogs(incident);
+
+    const correlatedDeployments = correlateDeployments({
+      affectedServices: [incident.serviceName],
+      incidentTimestamp: incident.openedAt,
+    });
+    const deploymentContext = formatDeploymentContextForPrompt(correlatedDeployments);
+
+    const contextParts = [
+      hasRealLogs
+        ? "[Auto-triggered by webhook alert with attached application logs]"
+        : "[Auto-triggered by webhook alert with synthetic metadata logs]",
+      incident.context || incident.title,
+      deploymentContext,
+    ].filter(Boolean);
 
     const record = await executeInvestigationPipeline({
       title: incident.title,
       serviceName: incident.serviceName,
       logs,
-      context:
-        `[Auto-triggered by webhook alert] ${incident.context || incident.title}`.trim(),
+      context: contextParts.join(" "),
       explanationMode: "developer",
       isSimulated: false,
       autoRedact: true,

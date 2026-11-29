@@ -9,9 +9,11 @@
 import crypto from "crypto";
 import type { DeploymentCorrelation, DeploymentEvent } from "../types.js";
 import { sanitizeMetadataText } from "../utils/security.js";
-
-const MAX_DEPLOYMENTS = 200;
-const deploymentsStore: DeploymentEvent[] = [];
+import {
+  clearStoredDeployments,
+  listStoredDeployments,
+  saveDeployment,
+} from "./storageService.js";
 
 export function recordDeployment(input: {
   serviceName: string;
@@ -36,21 +38,18 @@ export function recordDeployment(input: {
     deployedAt,
   };
 
-  deploymentsStore.unshift(event);
-  if (deploymentsStore.length > MAX_DEPLOYMENTS) {
-    deploymentsStore.pop();
-  }
-  return event;
+  return saveDeployment(event);
 }
 
 export function listDeployments(serviceName?: string): DeploymentEvent[] {
-  if (!serviceName) return [...deploymentsStore];
+  const all = listStoredDeployments();
+  if (!serviceName) return all;
   const target = serviceName.toLowerCase();
-  return deploymentsStore.filter((d) => d.serviceName.toLowerCase() === target);
+  return all.filter((d) => d.serviceName.toLowerCase() === target);
 }
 
 export function clearDeployments(): void {
-  deploymentsStore.length = 0;
+  clearStoredDeployments();
 }
 
 /**
@@ -68,7 +67,7 @@ export function correlateDeployments(params: {
   const incidentMs = new Date(params.incidentTimestamp).getTime();
   if (Number.isNaN(incidentMs)) return [];
 
-  const pool = params.deployments ?? deploymentsStore;
+  const pool = params.deployments ?? listStoredDeployments();
   const normalizedServices = params.affectedServices
     .map((s) => s.toLowerCase().trim())
     .filter(Boolean);

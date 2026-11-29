@@ -14,10 +14,19 @@ import { recordNotification } from "./incidentService.js";
 
 // ─── Configuration ────────────────────────────────────────────────────────────
 
-const SLACK_WEBHOOK_URL = process.env.SLACK_WEBHOOK_URL?.trim() || "";
+function getSlackWebhookUrl(): string {
+  return process.env.SLACK_WEBHOOK_URL?.trim() || "";
+}
+function getEmailWebhookUrl(): string {
+  return process.env.EMAIL_WEBHOOK_URL?.trim() || "";
+}
+function getOncallEmailTo(): string {
+  return process.env.ONCALL_EMAIL_TO?.trim() || "";
+}
+
 const COOLDOWN_MS = Number(process.env.NOTIFICATION_COOLDOWN_MS) || 5 * 60 * 1000; // 5 min
 const MAX_ATTEMPTS = 3;
-const BASE_BACKOFF_MS = 1000;
+const BASE_BACKOFF_MS = Number(process.env.NOTIFICATION_BACKOFF_MS) || 1000;
 
 // Minimum severity to send notifications (default: High and above)
 const MIN_SEVERITY_ENV = process.env.SLACK_NOTIFICATION_MIN_SEVERITY?.trim() || "High";
@@ -120,14 +129,14 @@ function formatConsoleMessage(params: {
 
 // ─── HTTP POST to Slack (with retry) ─────────────────────────────────────────
 
-async function postToSlack(payload: object): Promise<{ ok: boolean; error?: string }> {
+async function postToWebhook(url: string, payload: object, label: string): Promise<{ ok: boolean; attempts: number; error?: string }> {
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
       let res: Response;
       try {
-        res = await fetch(SLACK_WEBHOOK_URL, {
+        res = await fetch(url, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
@@ -137,28 +146,28 @@ async function postToSlack(payload: object): Promise<{ ok: boolean; error?: stri
         clearTimeout(timer);
       }
 
-      if (res.ok) return { ok: true };
+      if (res.ok) return { ok: true, attempts: attempt };
       // 4xx errors are not retryable
       if (res.status >= 400 && res.status < 500) {
         const body = await res.text().catch(() => "");
-        return { ok: false, error: `Slack ${res.status}: ${body.slice(0, 100)}` };
+        return { ok: false, attempts: attempt, error: `${label} ${res.status}: ${body.slice(0, 100)}` };
       }
       // 5xx — retry
       if (attempt < MAX_ATTEMPTS) {
         await sleep(BASE_BACKOFF_MS * Math.pow(2, attempt - 1));
         continue;
       }
-      return { ok: false, error: `Slack ${res.status} after ${MAX_ATTEMPTS} attempts` };
+      return { ok: false, attempts: attempt, error: `${label} ${res.status} after ${MAX_ATTEMPTS} attempts` };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (attempt < MAX_ATTEMPTS) {
         await sleep(BASE_BACKOFF_MS * Math.pow(2, attempt - 1));
         continue;
       }
-      return { ok: false, error: `Network error: ${msg.slice(0, 100)}` };
+      return { ok: false, attempts: attempt, error: `Network error: ${msg.slice(0, 100)}` };
     }
   }
-  return { ok: false, error: "Max retry attempts reached" };
+  return { ok: false, attempts: MAX_ATTEMPTS, error: "Max retry attempts reached" };
 }
 
 function sleep(ms: number): Promise<void> {
@@ -182,7 +191,10 @@ export interface NotificationParams {
  */
 export async function sendNotification(params: NotificationParams): Promise<NotificationRecord> {
   const { incident, event, investigationSummary } = params;
-  const channel: NotificationRecord["channel"] = SLACK_WEBHOOK_URL ? "slack" : "console";
+  const slackUrl = getSlackWebhookUrl();
+  const emailUrl = getEmailWebhookUrl();
+  const emailTo = getOncallEmailTo();
+  const channel: NotificationRecord["channel"] = slackUrl ? "slack" : "console";
   const sentAt = new Date().toISOString();
 
   // Severity gate
@@ -217,18 +229,31 @@ export async function sendNotification(params: NotificationParams): Promise<Noti
   let attempt = 1;
   let failureReason: string | undefined;
 
-  if (!SLACK_WEBHOOK_URL) {
+  if (!slackUrl) {
     // Console fallback
     console.log(formatConsoleMessage({ incident, event, investigationSummary }));
     success = true;
   } else {
     const payload = buildSlackPayload({ incident, event, investigationSummary });
-    const result = await postToSlack(payload);
+    const result = await postToWebhook(slackUrl, payload, "Slack");
     success = result.ok;
-    attempt = MAX_ATTEMPTS;
+    attempt = result.attempts;
     if (!result.ok) {
       failureReason = result.error;
       console.warn(`[NORTHSTAR][Notification] Slack delivery failed: ${failureReason}`);
+    }
+  }
+
+  // Optional Email relay webhook (best-effort, only when both URL and recipient are configured)
+  if (emailUrl && emailTo) {
+    const emailPayload = {
+      to: emailTo,
+      subject: `[NORTHSTAR][${incident.severity.toUpperCase()}] ${event.toUpperCase()}: ${incident.title}`,
+      text: formatConsoleMessage({ incident, event, investigationSummary }),
+    };
+    const emailResult = await postToWebhook(emailUrl, emailPayload, "Email");
+    if (!emailResult.ok) {
+      console.warn(`[NORTHSTAR][Notification] Email delivery failed: ${emailResult.error}`);
     }
   }
 

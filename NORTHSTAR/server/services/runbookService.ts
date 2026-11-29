@@ -10,11 +10,14 @@ import crypto from "crypto";
 import { BUILTIN_RUNBOOKS } from "../data/runbooks.js";
 import type { RunbookEntry, RunbookMatch, SeverityLevel } from "../types.js";
 import { sanitizeMetadataText } from "../utils/security.js";
-
-const suppliedRunbooks: RunbookEntry[] = [];
+import {
+  clearStoredRunbooks,
+  listSuppliedRunbooks,
+  saveSuppliedRunbook,
+} from "./storageService.js";
 
 export function listRunbooks(): RunbookEntry[] {
-  return [...suppliedRunbooks, ...BUILTIN_RUNBOOKS];
+  return [...listSuppliedRunbooks(), ...BUILTIN_RUNBOOKS];
 }
 
 export function registerSuppliedRunbook(input: {
@@ -50,13 +53,11 @@ export function registerSuppliedRunbook(input: {
     requiresHumanApproval: true,
     source: "supplied",
   };
-  suppliedRunbooks.unshift(entry);
-  if (suppliedRunbooks.length > 50) suppliedRunbooks.pop();
-  return entry;
+  return saveSuppliedRunbook(entry);
 }
 
 export function clearSuppliedRunbooks(): void {
-  suppliedRunbooks.length = 0;
+  clearStoredRunbooks();
 }
 
 export function matchRunbooks(query: {

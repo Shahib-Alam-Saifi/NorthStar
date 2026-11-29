@@ -8,18 +8,26 @@ NORTHSTAR helps developers, DevOps engineers, and SREs investigate software inci
 
 ## What it does
 
+### Core Evidence-Backed Investigation Pipeline
 - Analyze pasted application logs and `.log` / `.txt` uploads.
 - Detect severity patterns and group repeated alerts.
 - Generate Gemini-powered incident summaries and root-cause hypotheses.
 - Verify cited evidence against the submitted log lines.
-- Show affected-service context and an interactive service topology.
-- Run clearly labelled demo incident scenarios.
-- Ask follow-up questions about an investigation.
-- Create Markdown and text incident reports.
-- Switch between Arctic Clarity, Aurora, and Deep Signal themes.
-- Monitor backend reachability, Gemini key configuration, and storage status from the header.
-- Restore recent investigation summaries in the same browser after refresh (raw log bodies are not copied into browser storage).
-- Export a JSON analysis backup for all current investigations without including raw log contents by default.
+- Redact secrets (`Bearer` tokens, API keys, DB passwords, private keys) client- and server-side prior to AI analysis.
+- Show affected-service context and an interactive 3D/2D service topology.
+- Ask multi-turn follow-up questions about an investigation.
+- Export Markdown, plain-text, and JSON incident reports.
+
+### B3 — AI On-Call Engineer Capabilities
+- **Webhook Ingestion:** Receive Prometheus Alertmanager v4 (`POST /api/webhooks/alertmanager`) and generic JSON alerts (`POST /api/webhooks/generic`) with timing-safe HMAC-SHA256 (`X-Hub-Signature-256`) or shared-secret (`X-Webhook-Secret`) authentication (fail-closed in production).
+- **Incident Lifecycle & Deduplication:** Persistent `open → investigating → resolved` state machine with escalation, reopening, and restart-safe fingerprint deduplication.
+- **Automated AI Triage:** Eligible alerts automatically trigger the Gemini investigation pipeline (using attached application logs when supplied, or clearly labeled `[NORTHSTAR-AUTO]` synthetic metadata logs when absent) and link the resulting analysis back to the incident.
+- **Slack & Email Relay Notifications:** Dispatches incident opened, investigating, escalated, and resolved notifications with 3× exponential backoff retry, per-incident/event cooldowns, severity thresholds, and console fallback when `SLACK_WEBHOOK_URL` is unset.
+- **Time-Based Escalation Policy:** Background SLA evaluator (`ESCALATION_SLA_MINUTES`, default 15m) auto-escalates unresolved High/Critical incidents.
+- **Multi-Service Log Correlation:** Correlates up to 5 service log streams chronologically (`POST /api/investigations/correlate`) and detects upstream-to-downstream error propagation.
+- **Runbook Matching & Deployment Correlation:** Matches incidents against built-in and user-supplied SRE runbooks (all remediations advisory and human-approved) and correlates recent deployments within a 60-minute lookback window.
+- **Live Metrics & Postmortems:** Real stored incident metrics (`GET /api/metrics`) and incident-level postmortem generation (`GET /api/incidents/live/:id/postmortem`).
+- **Clear DEMO vs. Live Separation:** Simulated scenarios (`DEMO Scenarios` tab) are strictly separated from real persisted incidents (`Live Incidents` tab).
 
 ## Requirements
 

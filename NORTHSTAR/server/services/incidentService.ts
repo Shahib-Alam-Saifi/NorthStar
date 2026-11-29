@@ -28,14 +28,28 @@ const DEFAULT_DEDUP_WINDOW_MS = 60 * 60 * 1000; // 1 hour
 // Map<fingerprint, receivedAt timestamp>
 const seenFingerprints = new Map<string, number>();
 
-/** Returns true if the same fingerprint was seen within the dedup window. */
+/**
+ * Returns true if the same fingerprint was seen within the dedup window OR
+ * if an active (non-resolved) persisted incident with this fingerprint already exists
+ * (ensuring deduplication survives server restarts).
+ */
 export function isDuplicateFingerprint(
   fingerprint: string,
   windowMs = DEFAULT_DEDUP_WINDOW_MS
 ): boolean {
   const now = Date.now();
   purgeExpiredFingerprints(now, windowMs);
-  return seenFingerprints.has(fingerprint);
+  if (seenFingerprints.has(fingerprint)) {
+    return true;
+  }
+  const activePersisted = storageList().some(
+    (inc) => inc.fingerprint === fingerprint && inc.status !== "resolved"
+  );
+  if (activePersisted) {
+    seenFingerprints.set(fingerprint, now);
+    return true;
+  }
+  return false;
 }
 
 /** Records a fingerprint as seen right now. */
@@ -71,6 +85,7 @@ export function createIncident(alert: NormalizedAlert): IncidentRecord {
     notificationHistory: [],
     labels: alert.labels,
     annotations: alert.annotations,
+    ...(alert.attachedLogs ? { attachedLogs: alert.attachedLogs } : {}),
   };
   recordFingerprint(alert.fingerprint);
   return saveIncident(record);
@@ -131,6 +146,9 @@ export function transitionIncident(
     updatedAt: now,
     ...(newStatus === "resolved" ? { resolvedAt: now } : {}),
   };
+  if (newStatus === "resolved") {
+    seenFingerprints.delete(incident.fingerprint);
+  }
   return updateIncident(updated);
 }
 

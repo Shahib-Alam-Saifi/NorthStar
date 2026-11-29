@@ -5,6 +5,7 @@ import { fileURLToPath } from "url";
 import { createApiRouter } from "./server/routes/api.js";
 import { createWebhookRouter } from "./server/routes/webhookRouter.js";
 import { PayloadTooLargeError, ValidationError, sendError } from "./server/utils/errors.js";
+import { startEscalationScheduler } from "./server/services/escalationPolicyService.js";
 import { initializeStorage } from "./server/services/storageService.js";
 
 
@@ -27,6 +28,10 @@ async function startServer() {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
     res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    res.setHeader(
+      "Content-Security-Policy",
+      "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; frame-ancestors 'none'"
+    );
     next();
   });
 
@@ -74,7 +79,11 @@ async function startServer() {
   app.use("/api", createApiRouter());
 
   if (!process.env.WEBHOOK_SECRET) {
-    console.warn("[NORTHSTAR] WEBHOOK_SECRET is not set. Webhook endpoints accept unauthenticated requests.");
+    if (isProduction) {
+      console.error("[NORTHSTAR] WEBHOOK_SECRET is not set in production. Webhook endpoints are fail-closed (401).");
+    } else {
+      console.warn("[NORTHSTAR] WEBHOOK_SECRET is not set. Webhook endpoints accept unauthenticated requests in dev mode.");
+    }
   }
 
   if (!isProduction) {
@@ -91,6 +100,8 @@ async function startServer() {
       res.sendFile(path.join(distPath, "index.html"));
     });
   }
+
+  startEscalationScheduler();
 
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`NORTHSTAR server running on http://0.0.0.0:${PORT}`);

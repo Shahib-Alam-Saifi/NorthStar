@@ -132,6 +132,11 @@ export function normalizeAlertmanagerPayload(
     const fingerprint = sanitizeMetadataText(alert.fingerprint, 64, "") ||
       deriveFingerprint({ title, service: serviceName, labels });
 
+    const suppliedLogs =
+      typeof annotations["logs"] === "string" && annotations["logs"].trim().length >= 10
+        ? annotations["logs"].slice(0, 250 * 1024)
+        : undefined;
+
     results.push({
       fingerprint,
       title,
@@ -152,6 +157,7 @@ export function normalizeAlertmanagerPayload(
         groupKey: sanitizeMetadataText(body.groupKey, 120, ""),
       },
       receivedAt,
+      ...(suppliedLogs ? { attachedLogs: suppliedLogs } : {}),
     });
   }
 
@@ -212,6 +218,13 @@ export function normalizeGenericPayload(
   const fingerprint = suppliedFingerprint ||
     deriveFingerprint({ title, service: serviceName, labels: rawLabels });
 
+  const suppliedLogs =
+    typeof body["logs"] === "string" && body["logs"].trim().length >= 10
+      ? body["logs"].slice(0, 250 * 1024)
+      : typeof body["logContent"] === "string" && body["logContent"].trim().length >= 10
+      ? body["logContent"].slice(0, 250 * 1024)
+      : undefined;
+
   return {
     fingerprint,
     title,
@@ -229,5 +242,6 @@ export function normalizeGenericPayload(
       status,
     },
     receivedAt,
+    ...(suppliedLogs ? { attachedLogs: suppliedLogs } : {}),
   };
 }

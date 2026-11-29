@@ -1,4 +1,9 @@
-import { StoredInvestigation } from "../types.js";
+import {
+  DeploymentCorrelation,
+  IncidentRecord,
+  RunbookMatch,
+  StoredInvestigation,
+} from "../types.js";
 
 export function buildMarkdownReport(record: StoredInvestigation): string {
   const { analysis } = record;
@@ -151,4 +156,93 @@ export function buildReportBundle(record: StoredInvestigation) {
     markdown: buildMarkdownReport(record),
     text: buildTxtReport(record),
   };
+}
+
+// ─── B3: Incident-level Postmortem Generator ──────────────────────────────────
+
+export function buildIncidentPostmortemMarkdown(params: {
+  incident: IncidentRecord;
+  linkedInvestigations: StoredInvestigation[];
+  correlatedDeployments?: DeploymentCorrelation[];
+  matchedRunbooks?: RunbookMatch[];
+}): string {
+  const { incident, linkedInvestigations, correlatedDeployments = [], matchedRunbooks = [] } = params;
+  const lines: string[] = [];
+  const latest = linkedInvestigations[linkedInvestigations.length - 1];
+
+  let mttrLabel = "Ongoing (unresolved)";
+  if (incident.resolvedAt) {
+    const mins = Math.max(
+      0,
+      Math.round((new Date(incident.resolvedAt).getTime() - new Date(incident.openedAt).getTime()) / 60000)
+    );
+    mttrLabel = `${mins} minute(s)`;
+  }
+
+  lines.push(`# Incident Postmortem: ${incident.title}`);
+  lines.push("");
+  lines.push(`- **Incident ID:** ${incident.id}`);
+  lines.push(`- **Service:** ${incident.serviceName}`);
+  lines.push(`- **Severity:** ${incident.severity}`);
+  lines.push(`- **Status:** ${incident.status.toUpperCase()}${incident.escalated ? " (Escalated)" : ""}`);
+  lines.push(`- **Opened At:** ${incident.openedAt}`);
+  if (incident.resolvedAt) lines.push(`- **Resolved At:** ${incident.resolvedAt}`);
+  lines.push(`- **Time to Resolution (MTTR):** ${mttrLabel}`);
+  lines.push(`- **Linked Investigations:** ${linkedInvestigations.length}`);
+  lines.push("");
+
+  lines.push("## 1. Summary");
+  lines.push(
+    latest?.analysis.executiveSummaryDeveloper ||
+      incident.context ||
+      "No AI investigation summary linked yet."
+  );
+  lines.push("");
+
+  if (latest) {
+    lines.push("## 2. Root Cause Hypotheses & Evidence");
+    latest.analysis.rootCauseHypotheses.forEach((h, idx) => {
+      lines.push(`### H${idx + 1}: ${h.title} (${h.likelihood})`);
+      lines.push(h.developerExplanation);
+      if (h.supportingEvidence.length > 0) {
+        lines.push(`- **Supporting Evidence:** ${h.supportingEvidence.join("; ")}`);
+      }
+      lines.push(`- **Gaps / Counter-Evidence:** ${h.counterEvidenceOrGaps}`);
+      lines.push("");
+    });
+  }
+
+  lines.push("## 3. Deployment Correlation (60m Lookback)");
+  if (correlatedDeployments.length === 0) {
+    lines.push("- No recent deployments recorded for this service window.");
+  } else {
+    correlatedDeployments.forEach((c) => {
+      lines.push(
+        `- **${c.deployment.serviceName} @ ${c.deployment.version}**${c.deployment.commitSha ? ` (${c.deployment.commitSha})` : ""}: ${c.confidenceNote} — ${c.deployment.summary}`
+      );
+    });
+  }
+  lines.push("");
+
+  lines.push("## 4. Matched Runbooks");
+  if (matchedRunbooks.length === 0) {
+    lines.push("- No matching runbooks recorded.");
+  } else {
+    matchedRunbooks.forEach((m) => {
+      lines.push(`- **${m.runbook.title}** (matched: ${m.matchedSignals.join(", ")})`);
+    });
+  }
+  lines.push("");
+
+  lines.push("## 5. Action Items (Human Approval Required)");
+  if (latest && latest.analysis.safeRemediationSuggestions.length > 0) {
+    latest.analysis.safeRemediationSuggestions.forEach((r) => {
+      lines.push(`- [ ] **[${r.priority}]** ${r.action} — _Verification: ${r.verificationMethod}_`);
+    });
+  } else {
+    lines.push("- [ ] Review incident telemetry and update runbooks if applicable.");
+  }
+  lines.push("");
+
+  return lines.join("\n");
 }

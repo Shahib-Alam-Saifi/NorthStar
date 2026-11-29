@@ -1,0 +1,8 @@
+{
+  "name": "NORTHSTAR",
+  "description": "NORTHSTAR is an evidence-backed AI incident intelligence platform that helps engineering teams investigate logs, understand root-cause hypotheses, map service impact, and create incident reports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
